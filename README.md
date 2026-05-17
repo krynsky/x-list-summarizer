@@ -70,6 +70,10 @@ Go to the **Settings** tab in the dashboard:
 
 - **AI Intelligence**: Select your provider and configure the model/API key.
     - *Groq is recommended for free, high-speed cloud inference.*
+    - To use any OpenAI-compatible backend, choose **OpenAI Compatible (Custom)** and set:
+        - **Base URL**: the provider's OpenAI-compatible API root, for example `http://localhost:8000/v1`.
+        - **API Key**: your provider key, or leave blank for local endpoints that do not require one.
+        - **Model ID**: the exact model identifier exposed by that endpoint.
 - **Twitter Lists**: Add the URLs of the lists you want to summarize.
 
 ### 3. Run Analysis
@@ -108,6 +112,54 @@ Once complete, the report opens automatically. You can also view past reports in
 - **X Backends**: [Twikit](https://github.com/d60/twikit) (cookie mode) **or** Official [X API v2](https://docs.x.com/x-api) via Bearer Token (1.8+)
 - **AI SDKs**: `openai`, `anthropic`
 - **Frontend**: Custom HTML5/CSS3 Dashboard
+
+## API Usage
+
+The dashboard exposes a local JSON API while it is running.
+
+### JavaScript
+
+```js
+await fetch("http://localhost:8765/api/save-config", {
+  method: "POST",
+  body: JSON.stringify({
+    summarization: {
+      provider: "generic_openai",
+      options: {
+        generic_openai: {
+          base_url: "http://localhost:8000/v1",
+          api_key: "",
+          model_id: "local-model"
+        }
+      }
+    },
+    twitter: {
+      list_urls: ["https://x.com/i/lists/123"],
+      max_tweets: 100,
+      list_owner: null,
+      fetch_method: "twikit",
+      api_bearer_token: ""
+    }
+  })
+});
+```
+
+### Python
+
+```python
+import requests
+
+requests.post("http://localhost:8765/api/run").raise_for_status()
+status = requests.get("http://localhost:8765/api/status").json()
+print(status)
+```
+
+### Curl
+
+```bash
+curl http://localhost:8765/api/config
+curl -X POST http://localhost:8765/api/run
+```
 
 ## 📁 Project Structure
 

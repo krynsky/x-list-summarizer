@@ -25,12 +25,13 @@ class LLMProvider:
     def _get_effective_config(self):
         """Helper to get resolved endpoint, key and model based on provider."""
         cfg = self.config.copy()
-        endpoint = cfg.get('endpoint', '')
-        api_key = cfg.get('api_key', 'not-needed')
-        model = cfg.get('model', 'local-model')
+        endpoint = cfg.get('base_url') or cfg.get('endpoint', '')
+        api_key = cfg.get('api_key') or 'not-needed'
+        model = cfg.get('model_id') or cfg.get('model', 'local-model')
 
         if self.provider == 'openai':
-            endpoint = 'https://api.openai.com/v1'
+            if not endpoint:
+                endpoint = 'https://api.openai.com/v1'
         elif self.provider == 'groq':
             if not endpoint or 'api.openai.com' in endpoint:
                 endpoint = 'https://api.groq.com/openai/v1'

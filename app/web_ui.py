@@ -288,7 +288,8 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
                 "lmstudio": {"model": "local-model", "endpoint": "http://localhost:1234/v1"},
                 "groq": {"model": "llama-3.3-70b-versatile", "endpoint": "https://api.groq.com/openai/v1", "api_key": ""},
                 "claude": {"model": "claude-3-5-sonnet-20240620", "api_key": ""},
-                "openai": {"model": "gpt-4o", "api_key": ""}
+                "openai": {"model": "gpt-4o", "base_url": "https://api.openai.com/v1", "api_key": ""},
+                "generic_openai": {"model_id": "local-model", "base_url": "http://localhost:8000/v1", "api_key": ""}
             }},
             "twitter": {"list_urls": [], "max_tweets": 100, "list_owner": None,
                         "fetch_method": "twikit", "api_bearer_token": ""}
@@ -397,7 +398,8 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
             fname = f"summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.html"
             OUTPUT_DIR.mkdir(exist_ok=True)
             _prov = config['summarization']['provider']
-            _model = config['summarization']['options'].get(_prov, {}).get('model', '')
+            _opt = config['summarization']['options'].get(_prov, {})
+            _model = _opt.get('model_id') or _opt.get('model', '')
             _ai_label = f"{_prov.capitalize()} \u00b7 {_model}" if _model else _prov.capitalize()
             fetcher.generate_html_report(agg, summary, OUTPUT_DIR / fname, tweet_count=len(all_tweets), ai_model=_ai_label)
             
@@ -923,7 +925,8 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
                         <option value="ollama">Ollama (Local)</option>
                         <option value="lmstudio">LM Studio (Local)</option>
                         <option value="claude">Anthropic Claude</option>
-                        <option value="openai">OpenAI GPT-4o</option>
+                        <option value="openai">OpenAI</option>
+                        <option value="generic_openai">OpenAI Compatible (Custom)</option>
                         <option value="gemini">Google Gemini</option>
                         <option value="deepseek">DeepSeek (V3)</option>
                         <option value="grok">xAI Grok</option>
@@ -932,9 +935,15 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
 
                     <div id="ai_help" class="tip-box" style="margin-top: -10px; margin-bottom: 25px; display: none;"></div>
 
-                    <label>Model Name</label>
+                    <label>Model ID</label>
                     <select id="p_mod_select" onchange="toggleCustomModel()"></select>
                     <input type="text" id="p_mod_custom" placeholder="Enter custom model name..." style="display:none; margin-top: -10px;">
+
+                    <div id="p_base_url_con">
+                        <label>Base URL</label>
+                        <input type="url" id="p_base_url" placeholder="https://api.example.com/v1">
+                        <span class="hint">Use the OpenAI-compatible API root, usually ending in <code>/v1</code>.</span>
+                    </div>
 
                     <div id="p_key_con">
                         <label>API Key</label>
@@ -1203,6 +1212,7 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
                 'groq': ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'],
                 'claude': ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
                 'openai': ['gpt-4o', 'gpt-4.1', 'gpt-4o-mini', 'gpt-5'],
+                'generic_openai': ['local-model'],
                 'gemini': ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-3-flash-preview'],
                 'deepseek': ['deepseek-chat', 'deepseek-reasoner'],
                 'grok': ['grok-3-latest', 'grok-2-latest', 'grok-beta'],
@@ -1214,12 +1224,13 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
             const models = presets[p] || [];
             sel.innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('') + '<option value="custom">Custom...</option>';
             
-            if (models.includes(data.model)) {
-                sel.value = data.model;
+            const modelValue = data.model_id || data.model;
+            if (models.includes(modelValue)) {
+                sel.value = modelValue;
                 custom.style.display = 'none';
-            } else if (data.model) {
+            } else if (modelValue) {
                 sel.value = 'custom';
-                custom.value = data.model;
+                custom.value = modelValue;
                 custom.style.display = 'block';
             } else {
                 sel.value = models[0] || 'custom';
@@ -1227,11 +1238,18 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
             }
 
             if(document.getElementById('p_key')) document.getElementById('p_key').value = data.api_key || '';
+            if(document.getElementById('p_base_url')) document.getElementById('p_base_url').value = data.base_url || data.endpoint || '';
             const keyCon = document.getElementById('p_key_con');
             if (p === 'ollama' || p === 'lmstudio') {
                 keyCon.style.display = 'none';
             } else {
                 keyCon.style.display = 'block';
+            }
+            const baseUrlCon = document.getElementById('p_base_url_con');
+            if (p === 'ollama' || p === 'lmstudio' || p === 'generic_openai' || p === 'openai') {
+                baseUrlCon.style.display = 'block';
+            } else {
+                baseUrlCon.style.display = 'none';
             }
 
             const helpEl = document.getElementById('ai_help');
@@ -1240,7 +1258,8 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
                 'ollama': '<strong>Setup Ollama (Local):</strong><br>1. Ensure <a href="https://ollama.com" target="_blank" style="color:var(--accent);">Ollama</a> is running.<br>2. Run <code>ollama pull qwen2.5:7b</code> in your terminal.',
                 'lmstudio': '<strong>Setup LM Studio (Local):</strong><br>1. Download <a href="https://lmstudio.ai/" target="_blank" style="color:var(--accent);">LM Studio</a>.<br>2. Load a model (e.g., <code>Qwen 2.5 7B</code>) and click <strong>Start Server</strong>.<br>3. Default endpoint: <code>http://localhost:1234/v1</code>',
                 'claude': '<strong>Setup Claude:</strong><br>1. Get an API key from the <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color:var(--accent);">Anthropic Console</a>.<br>2. Recommended: <code>claude-sonnet-4-6</code> (default, 1M context) or <code>claude-opus-4-6</code> (most powerful)',
-                'openai': '<strong>Setup OpenAI:</strong><br>1. Get an API key from the <a href="https://platform.openai.com/api-keys" target="_blank" style="color:var(--accent);">OpenAI Platform</a>.<br>2. Recommended: <code>gpt-4.1</code> (best value) or <code>gpt-5</code> (most capable)',
+                'openai': '<strong>Setup OpenAI:</strong><br>1. Get an API key from the <a href="https://platform.openai.com/api-keys" target="_blank" style="color:var(--accent);">OpenAI Platform</a>.<br>2. Default Base URL: <code>https://api.openai.com/v1</code>. You can replace it with any OpenAI-compatible endpoint.<br>3. Recommended: <code>gpt-4.1</code> (best value) or <code>gpt-5</code> (most capable)',
+                'generic_openai': '<strong>Setup OpenAI Compatible:</strong><br>1. Enter the provider Base URL, API key, and Model ID exactly as your endpoint expects.<br>2. Examples: <code>http://localhost:8000/v1</code>, <code>https://openrouter.ai/api/v1</code>, or any compatible gateway.',
                 'gemini': '<strong>Setup Google Gemini:</strong><br>1. Get an API key from <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--accent);">Google AI Studio</a>.<br>2. Recommended: <code>gemini-2.5-flash</code> (Fast, 1M context, reasoning)',
                 'deepseek': '<strong>Setup DeepSeek:</strong><br>1. Get an API key from <a href="https://platform.deepseek.com/" target="_blank" style="color:var(--accent);">DeepSeek Platform</a>.<br>2. Recommended: <code>deepseek-chat</code> (V3, general) or <code>deepseek-reasoner</code> (chain-of-thought)',
                 'grok': '<strong>Setup xAI Grok:</strong><br>1. Get an API key from the <a href="https://console.x.ai/" target="_blank" style="color:var(--accent);">xAI Console</a>.<br>2. Recommended: <code>grok-3-latest</code> (latest flagship) or <code>grok-2-latest</code> (fast, cost-effective). Earns 20% xAI credit back on X API spend.',
@@ -1258,6 +1277,7 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
         async function saveConfig() {
             const p = document.getElementById('s_prov').value;
             const newCfg = { ...cfg };
+            if (!newCfg.summarization.options[p]) newCfg.summarization.options[p] = {};
             newCfg.summarization.provider = p;
             newCfg.twitter.list_urls = document.getElementById('s_urls').value.split('\\n').filter(x => x.trim());
             newCfg.twitter.max_tweets = parseInt(document.getElementById('s_max').value);
@@ -1265,9 +1285,21 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
             
             const sel = document.getElementById('p_mod_select');
             const custom = document.getElementById('p_mod_custom');
-            newCfg.summarization.options[p].model = (sel.value === 'custom') ? custom.value : sel.value;
+            const modelValue = (sel.value === 'custom') ? custom.value : sel.value;
+            if (p === 'generic_openai') {
+                newCfg.summarization.options[p].model_id = modelValue;
+                delete newCfg.summarization.options[p].model;
+            } else {
+                newCfg.summarization.options[p].model = modelValue;
+                if (newCfg.summarization.options[p].model_id) delete newCfg.summarization.options[p].model_id;
+            }
             
             newCfg.summarization.options[p].api_key = document.getElementById('p_key').value;
+            if (p === 'ollama' || p === 'lmstudio') {
+                newCfg.summarization.options[p].endpoint = document.getElementById('p_base_url').value;
+            } else if (p === 'generic_openai' || p === 'openai') {
+                newCfg.summarization.options[p].base_url = document.getElementById('p_base_url').value;
+            }
             newCfg.twitter.fetch_method = document.getElementById('s_fetch_method').value;
             newCfg.twitter.api_bearer_token = document.getElementById('s_bearer').value;
             await fetch('/api/save-config', { method: 'POST', body: JSON.stringify(newCfg) });
@@ -1568,8 +1600,8 @@ class DashHandler(http.server.SimpleHTTPRequestHandler):
 def run_server(app_state):
     handler = lambda *args, **kwargs: DashHandler(*args, app_state=app_state, **kwargs)
     with ThreadingHTTPServer(("", PORT), handler) as httpd:
-        print(f"🚀 Dashboard running at http://localhost:{PORT}")
-        webbrowser.open(f"http://localhost:{PORT}")
+        print(f"🚀 Dashboard running at http://127.0.0.1:{PORT}")
+        webbrowser.open(f"http://127.0.0.1:{PORT}")
         httpd.serve_forever()
 
 if __name__ == "__main__":
