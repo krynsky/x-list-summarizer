@@ -28,6 +28,9 @@ module.exports = {
             }
         },
         {
+            // Only seed a default config on first install — never overwrite an
+            // existing config.json (it holds the user's API keys and lists)
+            when: "{{!exists('config.json')}}",
             method: "fs.write",
             params: {
                 path: "config.json",
