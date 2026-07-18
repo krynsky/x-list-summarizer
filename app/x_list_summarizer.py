@@ -376,6 +376,8 @@ class XListFetcher:
     def aggregate_by_links(self, tweets: list) -> dict:
         """Group tweets by link and sort by engagement, weighted by author diversity."""
         by_link = defaultdict(list)
+        display_url = {}
+        seen_ids = defaultdict(set)
         no_links = []
         for t in tweets:
             if t.get('links'):
@@ -383,7 +385,15 @@ class XListFetcher:
                     # Skip unresolved t.co short URLs
                     if 't.co/' in link.lower():
                         continue
-                    by_link[link].append(t)
+                    # Group scheme/www/tracking-param variants of the same URL together
+                    key = self._normalize_url(link)
+                    if t['id'] in seen_ids[key]:
+                        continue
+                    seen_ids[key].add(t['id'])
+                    by_link[key].append(t)
+                    # Prefer an https URL for display; otherwise keep the first seen
+                    if key not in display_url or (link.startswith('https') and not display_url[key].startswith('https')):
+                        display_url[key] = link
             else: no_links.append(t)
 
         def _score(link_tweets):
@@ -420,8 +430,9 @@ class XListFetcher:
                 else:
                     overflow.append(item)
 
-        # Fill remaining slots from overflow (preserving score order)
-        final = capped + overflow
+        # Fill remaining slots from overflow (preserving score order),
+        # mapping normalized keys back to their display URLs
+        final = [(display_url[k], v) for k, v in capped + overflow]
         return {'by_link': final, 'no_links': no_links}
 
 
@@ -495,6 +506,22 @@ class XListFetcher:
         except:
             return ""
 
+    def _normalize_url(self, url):
+        """Canonical key for grouping/matching: ignores scheme, www., trailing slash, and tracking params."""
+        try:
+            p = urlparse(url)
+            netloc = p.netloc.lower()
+            if netloc.startswith('www.'):
+                netloc = netloc[4:]
+            path = p.path.rstrip('/')
+            drop = {'fbclid', 'gclid', 'igshid', 'mc_cid', 'mc_eid', 'ref_src', 'ref_url'}
+            kept = [kv for kv in p.query.split('&') if kv
+                    and not kv.split('=', 1)[0].lower().startswith('utm_')
+                    and kv.split('=', 1)[0].lower() not in drop]
+            return netloc + path + (('?' + '&'.join(kept)) if kept else '')
+        except Exception:
+            return url
+
     def _build_link_card(self, url):
         """Build a link card component with a high-quality favicon."""
         domain = self._extract_domain(url)
@@ -535,7 +562,7 @@ class XListFetcher:
             line = line.strip()
             if ' :: ' in line:
                 parts = line.split(' :: ', 1)
-                raw_key = parts[0].strip().lstrip('0123456789. -*#[]')
+                raw_key = parts[0].strip().lstrip('0123456789. -*#').strip('[]<>')
                 why = parts[1].strip()
                 if not raw_key or not why:
                     continue
@@ -548,6 +575,10 @@ class XListFetcher:
                     from urllib.parse import urlparse as _up
                     if raw_key.startswith('http'):
                         domain = _up(raw_key).netloc.replace('www.', '').lower()
+                        # Index by normalized URL so scheme/www/tracking variants still match
+                        norm = self._normalize_url(raw_key)
+                        if norm not in insights:
+                            insights[norm] = why
                     else:
                         domain = raw_key.lower()
                     if domain and domain not in insights:
@@ -586,16 +617,20 @@ class XListFetcher:
         # Parse AI insights into lookup dict (keyed by URL and/or domain)
         insights = self._parse_ai_insights(ai_summary)
         
-        # Build "Most Shared Content & Why" table with inline expandable tweet rows
+        # Build "Most Shared Content & Why" table with inline expandable tweet rows.
+        # Select the top 20 (engagement-ranked), then display in descending order of mentions.
+        top_links = list(aggregated['by_link'][:20])
+        top_links.sort(key=lambda x: len(x[1]), reverse=True)
         table_rows = ""
-        for i, (link, tweets) in enumerate(aggregated['by_link'][:20]):
+        for i, (link, tweets) in enumerate(top_links):
             domain = self._extract_domain(link)
-            # Lookup priority: 1) exact URL, 2) truncated URL (as sent to AI), 3) domain, 4) base domain
+            # Lookup priority: 1) exact URL, 2) truncated URL (as sent to AI), 3) normalized URL, 4) domain, 5) base domain
             key_80 = link[:80] if len(link) > 80 else link
             why = (insights.get(link)
                    or insights.get(link.lower())
                    or insights.get(key_80)
                    or insights.get(key_80.lower())
+                   or insights.get(self._normalize_url(link))
                    or insights.get(domain))
             if not why:
                 base = '.'.join(domain.split('.')[-2:]) if domain.count('.') >= 2 else domain
@@ -822,14 +857,14 @@ class XListFetcher:
         .v-con iframe {{ position: absolute; width: 100%; height: 100%; border: 0; }}
 
         /* Tweet card preview */
-        .tweet-card-link {{ text-decoration: none; color: inherit; display: block; margin-top: 10px; }}
-        .tc-container {{ border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: #0b0e14; transition: 0.2s; }}
+        .tweet-card-link {{ text-decoration: none; color: inherit; display: block; margin-top: 6px; }}
+        .tc-container {{ border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #0b0e14; transition: 0.2s; }}
         .tc-container:hover {{ border-color: var(--accent); }}
-        .tc-img img {{ width: 100%; aspect-ratio: 1.91/1; object-fit: cover; border-bottom: 1px solid var(--border); }}
-        .tc-content {{ padding: 10px 14px; }}
-        .tc-title {{ font-weight: 700; font-size: 14px; margin-bottom: 4px; }}
-        .tc-desc {{ color: var(--dim); font-size: 12px; line-height: 1.4; margin-bottom: 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
-        .tc-site {{ font-size: 11px; text-transform: uppercase; color: var(--dim); letter-spacing: 0.5px; }}
+        .tc-img img {{ width: 100%; display: block; aspect-ratio: 2.35/1; max-height: 190px; object-fit: cover; border-bottom: 1px solid var(--border); }}
+        .tc-content {{ padding: 8px 12px; }}
+        .tc-title {{ font-weight: 700; font-size: 13px; line-height: 1.25; margin-bottom: 3px; }}
+        .tc-desc {{ color: var(--dim); font-size: 11px; line-height: 1.35; margin-bottom: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
+        .tc-site {{ font-size: 10px; text-transform: uppercase; color: var(--dim); letter-spacing: 0.5px; }}
 
         /* Other tweets wrapper */
         .no-links-group {{ background: var(--card); border: 1px solid var(--border); border-radius: 20px; overflow: hidden; }}
@@ -859,13 +894,13 @@ class XListFetcher:
         .tweet-mini .tweet-media {{ margin-top: 4px; border-radius: 10px; }}
         .tweet-mini .tweet-media .media-item img,
         .tweet-mini .tweet-media .media-item video {{ max-height: 180px; }}
-        .tweet-mini .tweet-card-link {{ margin-top: 4px; }}
-        .tweet-mini .tc-container {{ border-radius: 10px; }}
-        .tweet-mini .tc-img img {{ aspect-ratio: 1.91/1; max-height: 140px; }}
-        .tweet-mini .tc-title {{ font-size: 12px; }}
-        .tweet-mini .tc-desc {{ font-size: 11px; -webkit-line-clamp: 2; }}
-        .tweet-mini .tc-site {{ font-size: 10px; }}
-        .tweet-mini .tc-content {{ padding: 8px 10px; }}
+        .tweet-mini .tweet-card-link {{ margin-top: 2px; }}
+        .tweet-mini .tc-container {{ border-radius: 9px; }}
+        .tweet-mini .tc-img img {{ aspect-ratio: 2.6/1; max-height: 92px; }}
+        .tweet-mini .tc-title {{ font-size: 11px; line-height: 1.25; }}
+        .tweet-mini .tc-desc {{ font-size: 10px; -webkit-line-clamp: 1; }}
+        .tweet-mini .tc-site {{ font-size: 9px; }}
+        .tweet-mini .tc-content {{ padding: 6px 8px; }}
 
         footer {{ text-align: center; color: var(--dim); font-size: 13px; margin-top: 100px; padding: 40px; border-top: 1px solid var(--border); }}
     </style>

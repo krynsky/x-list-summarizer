@@ -149,9 +149,12 @@ class LLMProvider:
         
         links = aggregated_data['by_link']
         if links:
-            sorted_links = sorted(links, key=lambda x: len(x[1]), reverse=True)[:20]
+            # Use the same top-20 selection the HTML report displays — re-sorting here
+            # would send the AI a different set of links than the report shows,
+            # leaving report rows without a "Why It's Trending" summary.
+            top_links = links[:20]
             prompt_parts.append("TOP SHARED LINKS (with sample tweets for context):")
-            for link, tweets in sorted_links:
+            for link, tweets in top_links:
                 # Use the full URL as the key so the AI produces one unique summary per link
                 key = link[:80] if len(link) > 80 else link
                 prompt_parts.append(f"\n[{key}] — {len(tweets)} tweets")
