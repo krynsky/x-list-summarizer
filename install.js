@@ -57,6 +57,12 @@ module.exports = {
                             },
                             "openai": {
                                 "model": "gpt-4o",
+                                "base_url": "https://api.openai.com/v1",
+                                "api_key": ""
+                            },
+                            "generic_openai": {
+                                "model_id": "local-model",
+                                "base_url": "http://localhost:8000/v1",
                                 "api_key": ""
                             }
                         }

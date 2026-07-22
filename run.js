@@ -7,7 +7,7 @@ module.exports = {
                 venv: "venv",
                 message: "python -u app/web_ui.py",
                 on: [{
-                    "event": "/http:\\/\\/localhost:(\\d+)/",
+                    "event": "/(http:\\/\\/[0-9.:]+)/",
                     "done": true
                 }]
             }
@@ -15,7 +15,7 @@ module.exports = {
         {
             method: "local.set",
             params: {
-                url: "{{input.event[0]}}"
+                url: "{{input.event[1]}}"
             }
         }
     ]
